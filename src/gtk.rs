@@ -14,7 +14,15 @@ type Object = *mut c_void;
 unsafe extern "C" {
 	fn gtk_bin_get_child(bin: Object) -> Object;
 	fn gtk_widget_get_accessible(widget: Object) -> Object;
-	fn gtk_label_set_mnemonic_widget(label: Object, widget: Object);
+	fn gtk_widget_grab_focus(widget: Object);
+	fn g_signal_connect_data(
+		instance: Object,
+		signal: *const c_char,
+		handler: extern "C" fn(Object, c_int, Object) -> c_int,
+		data: Object,
+		destroy_data: Object,
+		flags: c_int,
+	) -> std::ffi::c_ulong;
 	fn atk_object_set_name(object: Object, name: *const c_char);
 	fn gtk_tree_path_new_from_indices(first: c_int, ...) -> Object;
 	fn gtk_tree_path_free(path: Object);
@@ -28,12 +36,25 @@ fn tree(list: &impl WxWidget) -> Object {
 	unsafe { gtk_bin_get_child(list.get_handle()) }
 }
 
+/// The label's Alt key was pressed: go to the list inside this scrolled window.
+extern "C" fn focus_list(scrolled: Object, _cycling: c_int, _data: Object) -> c_int {
+	unsafe { gtk_widget_grab_focus(gtk_bin_get_child(scrolled)) };
+	1
+}
+
 /// Names the list for a screen reader and makes the label's Alt key go to it. wx ties the label
 /// to the scrolled window instead, where the arrow keys do nothing.
-pub fn name_list(list: &impl WxWidget, label: &StaticText, name: &CStr) {
+pub fn name_list(list: &impl WxWidget, name: &CStr) {
 	unsafe {
 		atk_object_set_name(gtk_widget_get_accessible(tree(list)), name.as_ptr());
-		gtk_label_set_mnemonic_widget(label.get_handle(), tree(list));
+		g_signal_connect_data(
+			list.get_handle(),
+			c"mnemonic-activate".as_ptr(),
+			focus_list,
+			null_mut(),
+			null_mut(),
+			0,
+		);
 	}
 }
 

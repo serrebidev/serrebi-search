@@ -27,7 +27,7 @@ Type what you're looking for and press **Enter**. When the results are in, you l
 - **Ctrl+Comma** opens Settings, for the search engines and the SearXNG instance.
 - **Ctrl+Q** quits.
 
-From a terminal or a script, `serrebi-web-search words to find` opens the window with the results. On other Linux systems the command is `serrebi-search`. In SerrebiOS, the Windows key search does this for you: when no app matches, press Enter to search the web.
+From a terminal or a script, `web-search words to find` opens the window with the results. Outside the DNF package the command is `serrebi-search`. In SerrebiOS, the Windows key search does this for you: when no app matches, press Enter to search the web.
 
 ## Choose the engines
 

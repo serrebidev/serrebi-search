@@ -256,7 +256,7 @@ impl App {
 		let list = CheckListBox::builder(&dialog)
 			.with_size(Size::new(500, 300))
 			.build();
-		gtk::name_list(&list, &list_label, c"Engines");
+		gtk::name_list(&list, c"Engines");
 		for (row, engine) in (0..).zip(&engines) {
 			list.append(&format!(
 				"{}: {}",
@@ -365,7 +365,7 @@ fn build() -> Rc<App> {
 	let go = Button::builder(&panel).with_label("S&earch").build();
 	let list_label = StaticText::builder(&panel).with_label("&Results").build();
 	let list = ListBox::builder(&panel).build();
-	gtk::name_list(&list, &list_label, c"Results");
+	gtk::name_list(&list, c"Results");
 	let more = Button::builder(&panel).with_label("&More results").build();
 	more.enable(false);
 	let status = StatusBar::builder(&frame).build();
