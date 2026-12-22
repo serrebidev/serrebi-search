@@ -14,6 +14,7 @@ type Object = *mut c_void;
 unsafe extern "C" {
 	fn gtk_bin_get_child(bin: Object) -> Object;
 	fn gtk_widget_get_accessible(widget: Object) -> Object;
+	fn gtk_label_set_mnemonic_widget(label: Object, widget: Object);
 	fn atk_object_set_name(object: Object, name: *const c_char);
 	fn gtk_tree_path_new_from_indices(first: c_int, ...) -> Object;
 	fn gtk_tree_path_free(path: Object);
@@ -27,9 +28,13 @@ fn tree(list: &impl WxWidget) -> Object {
 	unsafe { gtk_bin_get_child(list.get_handle()) }
 }
 
-/// What a screen reader calls the list. wx ties the label to the scrolled window instead.
-pub fn name_list(list: &impl WxWidget, name: &CStr) {
-	unsafe { atk_object_set_name(gtk_widget_get_accessible(tree(list)), name.as_ptr()) };
+/// Names the list for a screen reader and makes the label's Alt key go to it. wx ties the label
+/// to the scrolled window instead, where the arrow keys do nothing.
+pub fn name_list(list: &impl WxWidget, label: &StaticText, name: &CStr) {
+	unsafe {
+		atk_object_set_name(gtk_widget_get_accessible(tree(list)), name.as_ptr());
+		gtk_label_set_mnemonic_widget(label.get_handle(), tree(list));
+	}
 }
 
 /// Selects a row and puts the keyboard cursor on it. wx moves only the selection, so the

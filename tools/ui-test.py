@@ -2,7 +2,7 @@
 
 Run it inside its own session, so it cannot touch your browser or settings:
     HOME=$(mktemp -d) dbus-run-session xvfb-run -a python3 tools/ui-test.py path/to/serrebi-search
-Needs marco, xdotool, xclip, at-spi2-core and python3-gobject.
+Needs marco, mate-settings-daemon (its settings), xdotool, xclip, at-spi2-core and python3-gobject.
 """
 import json
 import os
@@ -156,6 +156,7 @@ def last_search():
 
 manager = subprocess.Popen(["marco"], stderr=subprocess.DEVNULL)
 time.sleep(2)
+assert manager.poll() is None, "marco is not running"
 app = subprocess.Popen([sys.argv[1]])
 try:
     wait("the types were asked for", lambda: ("/config", {}) in asked)
@@ -188,6 +189,11 @@ try:
     key("alt+m")
     focus_says("cats 2a")
     key("Up")
+    focus_says("cats 1b")
+
+    key("alt+s")
+    focus_says("Search for")
+    key("alt+r")
     focus_says("cats 1b")
 
     # GTK gives the focus to a button inside the combo box that is not in the tree, so check the label and the keys.

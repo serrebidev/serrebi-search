@@ -41,7 +41,7 @@ The instance has to allow the JSON format. Many public ones have it off, and the
 
 ## Limits on search.serrebiradio.com
 
-It's free for everyone, so I ask for some common sense. Refreshing a pile of tabs is fine. An address that makes 150 searches in 5 minutes, or 600 in an hour, is blocked from serrebiradio.com for an hour, and longer each time it happens again. The server's log of searches holds the time and the address, never what you searched for.
+It's free for everyone, so I ask for some common sense. Refreshing a pile of tabs is fine. An address that makes 150 searches in 5 minutes, or 600 in an hour, is blocked from serrebiradio.com for an hour, and longer each time it happens again. The server's log of searches holds the time and the address, never what you searched for. When an engine fails, SearXNG's error log can hold the words of that search, without the address.
 
 ## Build it
 

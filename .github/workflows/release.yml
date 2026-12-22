@@ -63,7 +63,7 @@ jobs:
           name: linux
       - name: Use the window on Fedora 45
         run: |
-          dnf5 -qy install gtk3 xorg-x11-server-Xvfb xauth dbus-daemon marco xdotool xclip \
+          dnf5 -qy install gtk3 xorg-x11-server-Xvfb xauth dbus-daemon marco mate-settings-daemon xdotool xclip \
             at-spi2-core python3-gobject desktop-file-utils tar gzip
           tar -xzf serrebi-search-linux-x86_64.tar.gz
           if ldd serrebi-search/serrebi-search | grep "not found"; then exit 1; fi
