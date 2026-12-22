@@ -80,13 +80,14 @@ struct Known {
 impl Known {
 	/// The middle one of an engine's last times, so one bad moment changes nothing.
 	fn usual(&self, engine: &str) -> Option<u32> {
-		middle(self.times.get(engine)?.clone())
+		let mut times = self.times.get(engine)?.clone();
+		times.sort_unstable();
+		times.get(times.len().checked_sub(1)? / 2).copied()
 	}
-}
 
-fn middle(mut times: Vec<u32>) -> Option<u32> {
-	times.sort_unstable();
-	times.get(times.len().checked_sub(1)? / 2).copied()
+	fn slowest(&self, engine: &str) -> Option<u32> {
+		self.times.get(engine)?.iter().max().copied()
+	}
 }
 
 /// By instance.
@@ -225,19 +226,19 @@ fn chosen_engines(kind: &str, engines: &[Engine], choices: &Choices) -> Option<S
 
 /// Splits the engines into the quick ones and the ones that would hold them up. None until a
 /// search for this type has shown which are which. The engine behind the top results is always
-/// among the quick ones, so the best results stay first.
+/// among the quick ones, so the best results stay first. One late engine holds up its whole
+/// group, so the others must have kept up with it every time.
 fn split(kind: &str, on: &[&str], known: &Known) -> Option<(String, String)> {
 	const WORTH_IT: u32 = 150;
-	let leader = known.leaders.get(kind)?;
-	if !on.contains(&leader.as_str()) {
+	let leader = known.leaders.get(kind)?.as_str();
+	if !on.contains(&leader) {
 		return None;
 	}
-	let usual = middle(on.iter().filter_map(|e| known.usual(e)).collect())?;
-	let limit = usual.max(known.usual(leader)?) + WORTH_IT;
-	let (slow, quick): (Vec<&str>, Vec<&str>) = on
+	let limit = known.usual(leader)? + WORTH_IT;
+	let (quick, slow): (Vec<&str>, Vec<&str>) = on
 		.iter()
 		.copied()
-		.partition(|e| known.usual(e).is_some_and(|time| time > limit));
+		.partition(|e| *e == leader || known.slowest(e).is_some_and(|time| time <= limit));
 	(!slow.is_empty()).then(|| (quick.join(","), slow.join(",")))
 }
 
@@ -590,12 +591,13 @@ mod tests {
 			["openlibrary"]
 		);
 
-		let on = ["wiby", "google", "duckduckgo", "seznam", "new"];
+		let on = ["wiby", "google", "duckduckgo", "wikipedia", "seznam", "new"];
 		let mut known = Known::default();
 		for (engine, times) in [
 			("wiby", vec![200]),
 			("google", vec![2000, 500, 510]),
-			("duckduckgo", vec![600]),
+			("duckduckgo", vec![600, 660]),
+			("wikipedia", vec![300, 1700, 310]),
 			("seznam", vec![900, 1200]),
 		] {
 			known.times.insert(engine.into(), times);
@@ -604,13 +606,20 @@ mod tests {
 		known.leaders.insert("general".into(), "google".into());
 		assert_eq!(
 			split("general", &on, &known),
-			Some(("wiby,google,duckduckgo,new".into(), "seznam".into()))
+			Some((
+				"wiby,google,duckduckgo".into(),
+				"wikipedia,seznam,new".into()
+			))
 		);
+		assert_eq!(split("general", &on[..3], &known), None);
 		// The top results never come last, however slow their engine is.
 		known.leaders.insert("general".into(), "seznam".into());
-		assert_eq!(split("general", &on, &known), None);
+		assert_eq!(
+			split("general", &on[2..5], &known).unwrap().0,
+			"duckduckgo,seznam"
+		);
 		// The leader was turned off: ask everyone once to find the new one.
-		assert_eq!(split("general", &on[..3], &known), None);
+		assert_eq!(split("general", &on[..4], &known), None);
 	}
 
 	#[test]

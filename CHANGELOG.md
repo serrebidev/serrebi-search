@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- The first results come sooner. Only the engine behind the top results, and engines that kept up with it in all of their last searches, are waited for. The others are still asked, and their results go to the end of the list.
+
 ## 0.1.3
 
 Searching is faster, and every engine is still asked.
