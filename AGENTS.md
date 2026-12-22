@@ -10,4 +10,4 @@ SearXNG client for SerrebiOS. Rust, wxDragon, Linux only. Screen reader first.
 - wx ties a label to the list's scrolled window, not the list: `gtk::name_list`.
 - `ListBox::set_selection` leaves the keyboard cursor behind: use `gtk::go_to_row`.
 - Only http and https results are kept: the address goes to the system's handler.
-- DNF package `serrebi-search` is built in SerrebiOS-Repo-DNF from the release tar.gz.
+- DNF package `serrebi-web-search` (Fedora already has a `/usr/bin/search`) is built in SerrebiOS-Repo-DNF from the release tar.gz.

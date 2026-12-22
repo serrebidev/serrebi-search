@@ -9,7 +9,7 @@ It gets its results from [SearXNG](https://docs.searxng.org/), which asks Google
 On SerrebiOS, open App Store, choose Browse, then Serrebi apps, and install Search. Or in a terminal:
 
 ```sh
-sudo dnf5 install serrebi-search
+sudo dnf5 install serrebi-web-search
 ```
 
 On another Linux with GTK 3, download `serrebi-search-linux-x86_64.tar.gz` from [the latest release](https://github.com/serrebidev/serrebi-search/releases/latest), unpack it and run `serrebi-search`. It's built on Debian 13 and tested on Fedora 45.
