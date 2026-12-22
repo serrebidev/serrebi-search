@@ -114,6 +114,8 @@ def spoken(node):
     """The name, or the text of the label tied to the control, or the parent's for a combo box's button."""
     if node.get_name():
         return node.get_name()
+    if node.get_role_name() == "table cell":  # the checkbox before the name: Linda reads the whole row
+        return node.get_parent().get_child_at_index(node.get_index_in_parent() + 1).get_name()
     for relation in node.get_relation_set():
         if relation.get_relation_type() == Atspi.RelationType.LABELLED_BY:
             return relation.get_target(0).get_name()
@@ -248,6 +250,7 @@ try:
     key("ctrl+q")
     wait("Ctrl+Q closes the window", lambda: app.poll() == 0)
 
+    settings.write_text(json.dumps({"instance": base, "instances": [base]}))
     app = subprocess.Popen([sys.argv[1], "two words"])
     focus_says("two words 1a")
     key("ctrl+q")
