@@ -422,6 +422,12 @@ fn main() {
 		APP.set(Some(app.clone()));
 		app.frame.show(true);
 		app.query.set_focus();
+		// `serrebi-search words to find` searches right away.
+		let words = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+		if !words.is_empty() {
+			app.query.set_value(&words);
+			app.new_search();
+		}
 		let instance = app.settings.borrow().instance.clone();
 		background(
 			move || searx::config(&instance),

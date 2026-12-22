@@ -247,6 +247,11 @@ try:
 
     key("ctrl+q")
     wait("Ctrl+Q closes the window", lambda: app.poll() == 0)
+
+    app = subprocess.Popen([sys.argv[1], "two words"])
+    focus_says("two words 1a")
+    key("ctrl+q")
+    wait("it closes after a search from the command line", lambda: app.poll() == 0)
     print("PASSED")
 finally:
     app.kill()
