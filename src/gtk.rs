@@ -27,6 +27,7 @@ unsafe extern "C" {
 	fn gtk_tree_path_new_from_indices(first: c_int, ...) -> Object;
 	fn gtk_tree_path_free(path: Object);
 	fn gtk_tree_view_set_cursor(tree: Object, path: Object, column: Object, start_editing: c_int);
+	fn gtk_tree_view_get_column(tree: Object, n: c_int) -> Object;
 	fn gdk_display_get_default() -> Object;
 	fn gdk_display_get_app_launch_context(display: Object) -> Object;
 }
@@ -63,7 +64,9 @@ pub fn name_list(list: &impl WxWidget, name: &CStr) {
 pub fn go_to_row(list: &impl WxWidget, row: usize) {
 	unsafe {
 		let path = gtk_tree_path_new_from_indices(row as c_int, -1 as c_int);
-		gtk_tree_view_set_cursor(tree(list), path, null_mut(), 0);
+		// Without a column no cell has the focus, and a screen reader hears only the list's name.
+		let column = gtk_tree_view_get_column(tree(list), 0);
+		gtk_tree_view_set_cursor(tree(list), path, column, 0);
 		gtk_tree_path_free(path);
 	}
 }

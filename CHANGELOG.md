@@ -3,6 +3,7 @@
 ## 0.1.1
 
 - Results whose address names no website, such as `http:///go/v1/...`, are no longer listed. They could not be opened.
+- Starting Search with words on the command line reads the first result every time, not only the name of the list.
 
 ## 0.1.0
 
