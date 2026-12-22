@@ -28,14 +28,33 @@ struct App {
 	/// Empty until the instance names them.
 	engines: RefCell<Vec<Engine>>,
 	hits: RefCell<Vec<Hit>>,
-	/// The search the list shows.
-	shown: RefCell<Option<Request>>,
+	/// The last search, whose pages are asked for one after another.
+	request: RefCell<Option<Request>>,
 	/// Counts searches: an answer to anything but the last one is dropped.
 	latest: Cell<u64>,
+	/// The last page in the list, and the last one asked for.
+	shown: Cell<u32>,
+	asked: Cell<u32>,
+	/// The user waits for the next page.
+	wanted: Cell<bool>,
+	/// The next page, when it came before the user wanted it.
+	ahead: RefCell<Option<Vec<Hit>>>,
+	/// The last page brought nothing: do not ask ahead again.
+	ended: Cell<bool>,
 }
 
 thread_local! {
 	static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
+}
+
+/// Does `work` in the window.
+fn in_window(work: impl FnOnce(&Rc<App>) + Send + 'static) {
+	call_after(Box::new(move || {
+		if let Some(app) = APP.with_borrow(Clone::clone) {
+			work(&app);
+		}
+	}));
+	wake_up_idle();
 }
 
 /// Does `work` on its own thread, then `done` in the window.
@@ -45,12 +64,7 @@ fn background<T: Send + 'static>(
 ) {
 	std::thread::spawn(move || {
 		let result = work();
-		call_after(Box::new(move || {
-			if let Some(app) = APP.with_borrow(Clone::clone) {
-				done(&app, result);
-			}
-		}));
-		wake_up_idle();
+		in_window(move |app| done(app, result));
 	});
 }
 
@@ -84,54 +98,123 @@ impl App {
 		});
 	}
 
+	fn search(&self, request: Request) {
+		self.latest.set(self.latest.get() + 1);
+		*self.request.borrow_mut() = Some(request);
+		self.shown.set(0);
+		self.asked.set(0);
+		self.wanted.set(true);
+		self.ahead.take();
+		self.say("Searching");
+		self.fetch();
+	}
+
+	/// Asks for the page after the last one asked for.
+	fn fetch(&self) {
+		let Some(mut request) = self.request.borrow().clone() else {
+			return;
+		};
+		let page = self.asked.get() + 1;
+		self.asked.set(page);
+		request.page = page;
+		let number = self.latest.get();
+		std::thread::spawn(move || {
+			searx::search(&request, |answer, first| {
+				in_window(move |app| {
+					if app.latest.get() == number {
+						app.arrived(answer, page, first);
+					}
+				});
+			});
+		});
+	}
+
 	fn more_results(&self) {
-		let next = self.shown.borrow().clone();
-		if let Some(mut next) = next {
-			next.page += 1;
-			self.search(next);
+		self.wanted.set(true);
+		let ahead = self.ahead.take();
+		if let Some(hits) = ahead {
+			return self.show(hits);
+		}
+		self.say("Searching");
+		if self.asked.get() == self.shown.get() {
+			self.fetch();
 		}
 	}
 
-	fn search(&self, request: Request) {
-		let number = self.latest.get() + 1;
-		self.latest.set(number);
-		self.say("Searching");
-		background(
-			move || (searx::search(&request), request),
-			move |app, (answer, request)| {
-				if app.latest.get() == number {
-					app.show(answer, request);
-				}
-			},
-		);
+	/// Asks for the next page when the user comes near the end of the list.
+	fn look_ahead(&self) {
+		let near_end = self
+			.list
+			.get_selection()
+			.is_some_and(|row| row as usize + 5 >= self.hits.borrow().len());
+		let page = self.shown.get();
+		if near_end && page > 0 && self.asked.get() == page && !self.ended.get() {
+			self.fetch();
+		}
 	}
 
-	fn show(&self, answer: Result<Vec<Hit>, String>, request: Request) {
-		let mut new = match answer {
-			Ok(hits) => hits,
-			Err(error) => return self.tell(&error),
-		};
-		if request.page == 1 {
+	/// Results of a page came in. `first` is false for those of its slow engines.
+	fn arrived(&self, answer: Result<Vec<Hit>, String>, page: u32, first: bool) {
+		let listed = page <= self.shown.get();
+		match answer {
+			Ok(hits) if first && self.wanted.get() => self.show(hits),
+			Ok(hits) if first => *self.ahead.borrow_mut() = Some(hits),
+			// The row the user reads stays where it is: these go to the end.
+			Ok(hits) if listed => {
+				self.add(hits);
+				self.say(&format!("{} results", self.hits.borrow().len()));
+			}
+			Ok(hits) => {
+				if let Some(ahead) = self.ahead.borrow_mut().as_mut() {
+					ahead.extend(hits);
+				}
+			}
+			Err(error) if first => {
+				self.asked.set(page - 1);
+				self.ended.set(true);
+				if self.wanted.replace(false) {
+					self.tell(&error);
+				}
+			}
+			Err(_) if listed => self.say(&format!(
+				"{} results. The slower engines did not answer.",
+				self.hits.borrow().len()
+			)),
+			Err(_) => {}
+		}
+	}
+
+	/// Puts results at the end of the list, and says how many were new.
+	fn add(&self, mut new: Vec<Hit>) -> usize {
+		// Pages overlap.
+		new.retain(|hit| !self.hits.borrow().iter().any(|old| old.url == hit.url));
+		let lines: Vec<String> = new.iter().map(Hit::line).collect();
+		self.hits.borrow_mut().extend(new);
+		self.list
+			.append_items(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+		lines.len()
+	}
+
+	/// Shows the next page and goes to its first result.
+	fn show(&self, hits: Vec<Hit>) {
+		self.wanted.set(false);
+		self.shown.set(self.shown.get() + 1);
+		if self.shown.get() == 1 {
 			self.hits.borrow_mut().clear();
 			self.list.clear();
 		}
 		let first = self.hits.borrow().len();
-		// Pages overlap.
-		new.retain(|hit| !self.hits.borrow().iter().any(|old| old.url == hit.url));
-		let lines: Vec<String> = new.iter().map(Hit::line).collect();
-		self.list
-			.append_items(&lines.iter().map(String::as_str).collect::<Vec<_>>());
-		self.hits.borrow_mut().extend(new);
-		self.more.enable(!self.hits.borrow().is_empty());
-		*self.shown.borrow_mut() = Some(request);
-		if lines.is_empty() {
+		let added = self.add(hits);
+		self.ended.set(added == 0);
+		self.more.enable(first + added > 0);
+		if added == 0 {
 			return self.tell(if first == 0 {
 				"No results"
 			} else {
 				"No more results"
 			});
 		}
-		self.say(&format!("{} results", first + lines.len()));
+		self.say(&format!("{} results", first + added));
 		gtk::go_to_row(&self.list, first);
 		self.list.set_focus();
 	}
@@ -215,6 +298,9 @@ impl App {
 
 	/// Fills the list of types, keeping the chosen one when it is still there.
 	fn set_types(&self, types: Vec<String>) {
+		if *self.types.borrow() == types {
+			return;
+		}
 		let chosen = self
 			.kind
 			.get_selection()
@@ -392,17 +478,36 @@ fn build() -> Rc<App> {
 		types: RefCell::default(),
 		engines: RefCell::default(),
 		hits: RefCell::default(),
-		shown: RefCell::default(),
-		latest: Cell::new(0),
+		request: RefCell::default(),
+		latest: Cell::default(),
+		shown: Cell::default(),
+		asked: Cell::default(),
+		wanted: Cell::default(),
+		ahead: RefCell::default(),
+		ended: Cell::default(),
 	});
-	app.set_types(searx::default_types());
+	// What the instance offered last time, until it answers.
+	let known = searx::known_config(&app.settings.borrow().instance);
+	match known {
+		Some(config) => app.set_config(config),
+		None => app.set_types(searx::default_types()),
+	}
 
 	let a = app.clone();
 	query.on_text_enter(move |_| a.new_search());
 	let a = app.clone();
+	query.on_text_changed(move |_| {
+		if searx::is_cold() {
+			let instance = a.settings.borrow().instance.clone();
+			std::thread::spawn(move || searx::connect(&instance));
+		}
+	});
+	let a = app.clone();
 	go.on_click(move |_| a.new_search());
 	let a = app.clone();
 	more.on_click(move |_| a.more_results());
+	let a = app.clone();
+	list.on_selection_changed(move |_| a.look_ahead());
 	let a = app.clone();
 	list.on_item_double_clicked(move |_| a.open(None));
 	let a = app.clone();

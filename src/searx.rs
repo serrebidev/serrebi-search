@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,7 +49,7 @@ impl Hit {
 }
 
 /// An engine of the instance, as its /config describes it.
-#[derive(Clone, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Engine {
 	pub name: String,
 	pub categories: Vec<String>,
@@ -57,6 +58,7 @@ pub struct Engine {
 }
 
 /// What an instance offers.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Config {
 	pub types: Vec<String>,
 	pub engines: Vec<Engine>,
@@ -64,6 +66,66 @@ pub struct Config {
 
 /// The engines the user turned on or off, where that differs from the instance.
 pub type Choices = BTreeMap<String, bool>;
+
+/// What earlier searches taught about an instance. It holds no searches.
+#[derive(Default, Serialize, Deserialize)]
+struct Known {
+	config: Config,
+	/// The last times each engine took, in milliseconds.
+	times: BTreeMap<String, Vec<u32>>,
+	/// The engine behind the top results, by type.
+	leaders: BTreeMap<String, String>,
+}
+
+impl Known {
+	/// The middle one of an engine's last times, so one bad moment changes nothing.
+	fn usual(&self, engine: &str) -> Option<u32> {
+		middle(self.times.get(engine)?.clone())
+	}
+}
+
+fn middle(mut times: Vec<u32>) -> Option<u32> {
+	times.sort_unstable();
+	times.get(times.len().checked_sub(1)? / 2).copied()
+}
+
+/// By instance.
+static KNOWN: LazyLock<Mutex<BTreeMap<String, Known>>> = LazyLock::new(|| {
+	let saved = known_path().and_then(|path| std::fs::read_to_string(path).ok());
+	Mutex::new(
+		saved
+			.and_then(|text| serde_json::from_str(&text).ok())
+			.unwrap_or_default(),
+	)
+});
+
+fn known_path() -> Option<PathBuf> {
+	Some(dirs::cache_dir()?.join("serrebi-search/instances.json"))
+}
+
+fn with_known<T>(instance: &str, work: impl FnOnce(&mut Known) -> T) -> T {
+	let mut all = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+	work(all.entry(instance.into()).or_default())
+}
+
+/// Keeps it for the next start. Only speed is lost when that fails.
+fn save_known() {
+	let all = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+	if let (Some(path), Ok(text)) = (known_path(), serde_json::to_string(&*all)) {
+		let new = path.with_extension("new");
+		let _ = path
+			.parent()
+			.map_or(Ok(()), std::fs::create_dir_all)
+			.and_then(|()| std::fs::write(&new, text))
+			.and_then(|()| std::fs::rename(&new, &path));
+	}
+}
+
+/// What the instance offered last time.
+pub fn known_config(instance: &str) -> Option<Config> {
+	let config = with_known(instance, |known| known.config.clone());
+	(!config.types.is_empty()).then_some(config)
+}
 
 #[derive(Clone)]
 pub struct Request {
@@ -111,6 +173,15 @@ fn parse_hits(body: &str) -> Option<Vec<Hit>> {
 	Some(hits.collect())
 }
 
+/// The engines that gave no answer.
+fn parse_unanswered(body: &str) -> Vec<String> {
+	let body: Value = serde_json::from_str(body).unwrap_or_default();
+	body["unresponsive_engines"]
+		.as_array()
+		.map(|engines| engines.iter().map(|engine| tidy(&engine[0])).collect())
+		.unwrap_or_default()
+}
+
 pub fn default_types() -> Vec<String> {
 	TABS.map(String::from).to_vec()
 }
@@ -134,19 +205,71 @@ fn parse_config(body: &str) -> Option<Config> {
 	(!types.is_empty()).then_some(Config { types, engines })
 }
 
-/// Which engines to ask for this type. None leaves it to the instance: nothing was changed for it.
-fn chosen_engines(kind: &str, engines: &[Engine], choices: &Choices) -> Option<String> {
-	let of_kind: Vec<&Engine> = engines
+/// The engines that are on for this type.
+fn engines_on<'a>(kind: &str, engines: &'a [Engine], choices: &Choices) -> Vec<&'a str> {
+	engines
 		.iter()
 		.filter(|engine| engine.categories.iter().any(|c| c == kind))
-		.collect();
-	if !of_kind.iter().any(|e| choices.contains_key(&e.name)) {
+		.filter(|e| *choices.get(&e.name).unwrap_or(&e.enabled))
+		.map(|e| e.name.as_str())
+		.collect()
+}
+
+/// Which engines to ask for this type. None leaves it to the instance: nothing was changed for it.
+fn chosen_engines(kind: &str, engines: &[Engine], choices: &Choices) -> Option<String> {
+	engines
+		.iter()
+		.any(|e| choices.contains_key(&e.name) && e.categories.iter().any(|c| c == kind))
+		.then(|| engines_on(kind, engines, choices).join(","))
+}
+
+/// Splits the engines into the quick ones and the ones that would hold them up. None until a
+/// search for this type has shown which are which. The engine behind the top results is always
+/// among the quick ones, so the best results stay first.
+fn split(kind: &str, on: &[&str], known: &Known) -> Option<(String, String)> {
+	const WORTH_IT: u32 = 150;
+	let leader = known.leaders.get(kind)?;
+	if !on.contains(&leader.as_str()) {
 		return None;
 	}
-	let on = of_kind
+	let usual = middle(on.iter().filter_map(|e| known.usual(e)).collect())?;
+	let limit = usual.max(known.usual(leader)?) + WORTH_IT;
+	let (slow, quick): (Vec<&str>, Vec<&str>) = on
 		.iter()
-		.filter(|e| *choices.get(&e.name).unwrap_or(&e.enabled));
-	Some(on.map(|e| e.name.as_str()).collect::<Vec<_>>().join(","))
+		.copied()
+		.partition(|e| known.usual(e).is_some_and(|time| time > limit));
+	(!slow.is_empty()).then(|| (quick.join(","), slow.join(",")))
+}
+
+/// How long each engine took and how long the whole search took, from SearXNG's Server-Timing.
+fn parse_times(header: &str) -> (Vec<(String, u32)>, u32) {
+	let mut engines = Vec::new();
+	let mut whole = 0;
+	for item in header.split(',') {
+		let Some((name, time)) = item.trim().split_once(";dur=") else {
+			continue;
+		};
+		let time = time.parse::<f64>().unwrap_or_default() as u32;
+		if name == "total" {
+			whole = time;
+		} else if let Some((_, engine)) = name
+			.strip_prefix("total_")
+			.and_then(|rest| rest.split_once('_'))
+		{
+			engines.push((engine.to_string(), time));
+		}
+	}
+	(engines, whole)
+}
+
+/// The engine that found most of the first results.
+fn leader(hits: &[Hit]) -> Option<String> {
+	let mut found = BTreeMap::<&str, usize>::new();
+	for engine in hits.iter().take(5).flat_map(|hit| hit.engines.split(", ")) {
+		*found.entry(engine).or_default() += 1;
+	}
+	let (engine, _) = found.into_iter().max_by_key(|(_, times)| *times)?;
+	(!engine.is_empty()).then(|| engine.to_string())
 }
 
 /// How a type is shown: "it" is IT, "social media" is Social media.
@@ -179,17 +302,53 @@ pub fn clean_instance(typed: &str) -> Option<String> {
 	Some(format!("{scheme}://{authority}{path}"))
 }
 
-fn get(url: &str, query: &[(&str, &str)]) -> Result<String, String> {
-	let agent: ureq::Agent = ureq::Agent::config_builder()
+/// How long an open connection is kept for the next search. Web servers close it soon after.
+const KEEP: Duration = Duration::from_secs(55);
+
+/// One for the whole program: it keeps the connection open between searches.
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+	ureq::Agent::config_builder()
 		.timeout_global(Some(Duration::from_secs(30)))
+		.max_idle_age(KEEP)
 		.user_agent(concat!("SerrebiSearch/", env!("CARGO_PKG_VERSION")))
 		.build()
-		.into();
-	agent
+		.into()
+});
+
+/// When the instance was last asked something.
+static LAST_ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether the connection to the instance has probably closed. Says so once.
+pub fn is_cold() -> bool {
+	let mut last = LAST_ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+	let cold = last.is_none_or(|time| time.elapsed() > KEEP);
+	if cold {
+		*last = Some(Instant::now());
+	}
+	cold
+}
+
+/// Opens the connection while the user still types. What comes back does not matter.
+pub fn connect(instance: &str) {
+	let _ = get(&format!("{instance}/healthz"), &[]);
+}
+
+/// The answer, and its Server-Timing header.
+fn get(url: &str, query: &[(&str, &str)]) -> Result<(String, String), String> {
+	*LAST_ASKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+	AGENT
 		.get(url)
 		.query_pairs(query.iter().copied())
 		.call()
-		.and_then(|mut response| response.body_mut().read_to_string())
+		.and_then(|mut response| {
+			let times = response
+				.headers()
+				.get("server-timing")
+				.and_then(|value| value.to_str().ok())
+				.unwrap_or_default()
+				.to_string();
+			Ok((response.body_mut().read_to_string()?, times))
+		})
 		.map_err(|error| match error {
 			ureq::Error::StatusCode(403) => {
 				"This instance does not let apps search. Its owner has to turn on the JSON format."
@@ -205,22 +364,11 @@ fn get(url: &str, query: &[(&str, &str)]) -> Result<String, String> {
 
 const NOT_SEARXNG: &str = "This address does not answer like a SearXNG instance.";
 
-pub fn search(request: &Request) -> Result<Vec<Hit>, String> {
-	// A search made before the instance named its engines still follows the user's choices.
-	let fetched = if request.engines.is_empty() && !request.choices.is_empty() {
-		config(&request.instance)?.engines
-	} else {
-		request.engines.clone()
-	};
-	let chosen = chosen_engines(&request.kind, &fetched, &request.choices);
-	let which = match &chosen {
-		Some(names) if names.is_empty() => {
-			return Err("Every engine for this type is turned off in Settings.".into());
-		}
-		Some(names) => ("engines", names.as_str()),
-		None => ("categories", request.kind.as_str()),
-	};
-	let body = get(
+type Answer = Result<Vec<Hit>, String>;
+
+/// Asks some engines, and remembers how long each took.
+fn ask(request: &Request, which: (&str, &str), every_engine: bool) -> Answer {
+	let (body, times) = get(
 		&format!("{}/search", request.instance),
 		&[
 			("q", &request.query),
@@ -229,11 +377,77 @@ pub fn search(request: &Request) -> Result<Vec<Hit>, String> {
 			("format", "json"),
 		],
 	)?;
-	parse_hits(&body).ok_or_else(|| NOT_SEARXNG.into())
+	let hits = parse_hits(&body).ok_or(NOT_SEARXNG)?;
+	let (mut times, whole) = parse_times(&times);
+	// An engine that never answered held up the whole search.
+	times.extend(
+		parse_unanswered(&body)
+			.into_iter()
+			.map(|name| (name, whole)),
+	);
+	with_known(&request.instance, |known| {
+		for (engine, time) in times {
+			let last = known.times.entry(engine).or_default();
+			last.insert(0, time);
+			last.truncate(5);
+		}
+		if let Some(leader) = leader(&hits).filter(|_| every_engine) {
+			known.leaders.insert(request.kind.clone(), leader);
+		}
+	});
+	Ok(hits)
+}
+
+/// Searches, and calls `show` with what was found. When some engines are known to be slow it
+/// calls it twice: first with the results of the others, then, with false, with theirs.
+pub fn search(request: &Request, mut show: impl FnMut(Answer, bool)) {
+	// A search made before the instance named its engines still follows the user's choices.
+	let fetched = if request.engines.is_empty() && !request.choices.is_empty() {
+		match config(&request.instance) {
+			Ok(config) => config.engines,
+			Err(error) => return show(Err(error), true),
+		}
+	} else {
+		request.engines.clone()
+	};
+	let on = engines_on(&request.kind, &fetched, &request.choices);
+	let halves = with_known(&request.instance, |known| split(&request.kind, &on, known));
+	if let Some((quick, slow)) = halves {
+		std::thread::scope(|scope| {
+			let late = scope.spawn(|| ask(request, ("engines", &slow), false));
+			let early = ask(request, ("engines", &quick), false);
+			let late = || late.join().unwrap_or_else(|_| Err(NOT_SEARXNG.into()));
+			match early {
+				Ok(hits) if !hits.is_empty() => {
+					show(Ok(hits), true);
+					show(late(), false);
+				}
+				Ok(_) => show(late(), true),
+				Err(error) => show(
+					late().ok().filter(|hits| !hits.is_empty()).ok_or(error),
+					true,
+				),
+			}
+		});
+	} else {
+		let answer = match chosen_engines(&request.kind, &fetched, &request.choices) {
+			Some(names) if names.is_empty() => {
+				Err("Every engine for this type is turned off in Settings.".into())
+			}
+			Some(names) => ask(request, ("engines", &names), true),
+			None => ask(request, ("categories", &request.kind), true),
+		};
+		show(answer, true);
+	}
+	save_known();
 }
 
 pub fn config(instance: &str) -> Result<Config, String> {
-	parse_config(&get(&format!("{instance}/config"), &[])?).ok_or_else(|| NOT_SEARXNG.into())
+	let (body, _) = get(&format!("{instance}/config"), &[])?;
+	let config = parse_config(&body).ok_or(NOT_SEARXNG)?;
+	with_known(instance, |known| known.config = config.clone());
+	save_known();
+	Ok(config)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -355,6 +569,48 @@ mod tests {
 		);
 		assert_eq!(ask("images", "google", false), None);
 		assert_eq!(ask("images", "flickr", false).as_deref(), Some(""));
+	}
+
+	#[test]
+	fn slow_engines_are_asked_apart() {
+		let (times, whole) = parse_times(
+			"total;dur=2060.2, render;dur=0, total_0_wiby;dur=244.3, total_1_google images;dur=1445.8, load_0_wiby;dur=593.1",
+		);
+		assert_eq!(whole, 2060);
+		assert_eq!(
+			times,
+			[
+				("wiby".to_string(), 244),
+				("google images".to_string(), 1445)
+			]
+		);
+		assert_eq!(parse_times(""), (vec![], 0));
+		assert_eq!(
+			parse_unanswered(r#"{"unresponsive_engines": [["openlibrary", "timeout"]]}"#),
+			["openlibrary"]
+		);
+
+		let on = ["wiby", "google", "duckduckgo", "seznam", "new"];
+		let mut known = Known::default();
+		for (engine, times) in [
+			("wiby", vec![200]),
+			("google", vec![2000, 500, 510]),
+			("duckduckgo", vec![600]),
+			("seznam", vec![900, 1200]),
+		] {
+			known.times.insert(engine.into(), times);
+		}
+		assert_eq!(split("general", &on, &known), None);
+		known.leaders.insert("general".into(), "google".into());
+		assert_eq!(
+			split("general", &on, &known),
+			Some(("wiby,google,duckduckgo,new".into(), "seznam".into()))
+		);
+		// The top results never come last, however slow their engine is.
+		known.leaders.insert("general".into(), "seznam".into());
+		assert_eq!(split("general", &on, &known), None);
+		// The leader was turned off: ask everyone once to find the new one.
+		assert_eq!(split("general", &on[..3], &known), None);
 	}
 
 	#[test]

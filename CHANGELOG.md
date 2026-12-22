@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+Searching is faster, and every engine is still asked.
+
+- Results show as soon as the quick engines answer. Those of slower engines are added to the end of the list, and your place in the list does not move. Search learns which engines are slow from your first search of each type. The engine behind the top results is never put last.
+- The next page is loaded when you come near the end of the list, so More results answers right away.
+- The connection to the instance stays open between searches, and opens while you type.
+- The types and engines are remembered, so they are there as soon as Search starts.
+
 ## 0.1.2
 
 - Starting Search with words on the command line reads the first result every time, not only the name of the list.

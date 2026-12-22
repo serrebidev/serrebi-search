@@ -10,6 +10,8 @@ SearXNG client for SerrebiOS. Rust, wxDragon, Linux only. Screen reader first.
 - wx ties a label to the list's scrolled window, not the list, so Alt+letter lands on the frame around it: `gtk::name_list` fixes both.
 - `ListBox::set_selection` leaves the keyboard cursor behind: use `gtk::go_to_row`.
 - `Clipboard::set_text` opens the clipboard itself. Opening it first makes the copy fail on GTK.
+- `searx::search` asks slow engines in a second request, learned from SearXNG's `Server-Timing` (`split`). It calls back twice; late results only go to the end of the list.
+- Learned times, types and engines are in `~/.cache/serrebi-search/instances.json`. Never put searches in it.
 - Engine choices go out as SearXNG's `engines=` list. `disabled_engines` ignores subcategories such as `web`.
 - Only http and https results are kept: the address goes to the system's handler.
 - DNF package `serrebi-web-search` (Fedora already has a `/usr/bin/search`) is built in SerrebiOS-Repo-DNF from the release tar.gz.

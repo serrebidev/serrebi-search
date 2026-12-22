@@ -25,7 +25,7 @@ asked = []
 
 
 class Searx(BaseHTTPRequestHandler):
-    """A small SearXNG. /closed has the JSON format off."""
+    """A small SearXNG. /closed has the JSON format off. /slow has an engine that takes 3 seconds."""
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -33,7 +33,23 @@ class Searx(BaseHTTPRequestHandler):
         asked.append((url.path, query))
         if url.path == "/closed/search":
             return self.send_error(403)
-        if url.path.endswith("/config"):
+        times = ""
+        if url.path.endswith("/healthz"):
+            body = {}
+        elif url.path == "/slow/config":
+            body = {"categories": ["general"], "engines": [
+                {"name": name, "categories": ["general"], "enabled": True} for name in ("quick", "tardy")]}
+        elif url.path == "/slow/search":
+            names = query.get("engines", "quick,tardy").split(",")
+            if "tardy" in names:
+                time.sleep(3)
+            page = query["pageno"]
+            body = {"results": [{"title": f"{query['q']} {name} {page}{n}", "content": "", "engines": [name],
+                                 "url": f"https://example.com/{name}{page}{n}"}
+                                for name in names for n in (range(8) if name == "quick" else range(1))]}
+            took = {"quick": 100, "tardy": 3000}
+            times = ", ".join(["total;dur=3000"] + [f"total_{i}_{n};dur={took[n]}" for i, n in enumerate(names)])
+        elif url.path.endswith("/config"):
             body = {"categories": ["books", "images", "general"], "engines": [
                 {"name": name, "categories": ["general"], "enabled": name != "gamma"}
                 for name in ("gamma", "beta", "alpha")]}
@@ -44,6 +60,7 @@ class Searx(BaseHTTPRequestHandler):
                                  "engines": ["alpha", "beta"]} for n in "ab"]}
         data = json.dumps(body).encode()
         self.send_response(200)
+        self.send_header("Server-Timing", times)
         self.end_headers()
         self.wfile.write(data)
 
@@ -153,7 +170,13 @@ def on():
 
 
 def last_search():
-    return next((a for a in reversed(asked) if a[0].endswith("/search")), None)
+    """The last one the user made: later pages are asked for ahead of time."""
+    return next((a for a in reversed(asked) if a[0].endswith("/search") and a[1]["pageno"] == "1"), None)
+
+
+def searches(words, page):
+    return sorted(a[1].get("engines", "all") for a in asked
+                  if a[0] == "/slow/search" and (a[1]["q"], a[1]["pageno"]) == (words, page))
 
 
 manager = subprocess.Popen(["marco"], stderr=subprocess.DEVNULL)
@@ -255,6 +278,31 @@ try:
     focus_says("two words 1a")
     key("ctrl+q")
     wait("it closes after a search from the command line", lambda: app.poll() == 0)
+
+    settings.write_text(json.dumps({"instance": f"{base}/slow", "instances": [f"{base}/slow"]}))
+    app = subprocess.Popen([sys.argv[1], "one"])
+    focus_says("one quick 10")
+    assert searches("one", "1") == ["all"], asked
+    key("ctrl+q")
+    wait("it closes after learning the times", lambda: app.poll() == 0)
+    app = subprocess.Popen([sys.argv[1], "two"])
+    focus_says("two quick 10")
+    assert not any("two tardy" in (n.get_name() or "") for n in nodes()), "the slow engine held up the others"
+    key("Down")
+    shown("two tardy 10")
+    focus_says("two quick 11")
+    assert searches("two", "1") == ["quick", "tardy"], asked
+    assert searches("two", "2") == [], "asked ahead too early"
+    key("End")
+    focus_says("two tardy 10")
+    wait("the next page is asked for ahead", lambda: searches("two", "2") == ["quick", "tardy"])
+    time.sleep(1)
+    focus_says("two tardy 10")
+    key("alt+m")
+    focus_says("two quick 20")
+    assert searches("two", "2") == ["quick", "tardy"], "asked twice"
+    key("ctrl+q")
+    wait("it closes after a split search", lambda: app.poll() == 0)
     print("PASSED")
 finally:
     app.kill()
