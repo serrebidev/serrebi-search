@@ -1,0 +1,20 @@
+[package]
+name = "serrebi-search"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Accessible SearXNG search for Linux"
+repository = "https://github.com/serrebidev/serrebi-search"
+
+[dependencies]
+# No default features: wx-asserts shows debugging dialogs to users, and wx-tiff and wx-jpeg
+# link libraries whose names differ between distributions.
+wxdragon = { version = "*", default-features = false }
+gio = "*"
+ureq = "*"
+serde = { version = "*", features = ["derive"] }
+serde_json = "*"
+dirs = "*"
+
+[profile.release]
+strip = true
