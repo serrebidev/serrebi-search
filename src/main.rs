@@ -8,9 +8,9 @@ use gio::prelude::*;
 use wxdragon::id::ID_EXIT;
 use wxdragon::prelude::*;
 
-use searx::{Hit, Request, Settings};
+use searx::{Choices, Config, Engine, Hit, Request, Settings};
 
-const ID_INSTANCE: Id = ID_HIGHEST + 1;
+const ID_SETTINGS: Id = ID_HIGHEST + 1;
 const ID_OPEN: Id = ID_HIGHEST + 2;
 const ID_COPY: Id = ID_HIGHEST + 3;
 /// The first browser; the others follow.
@@ -25,6 +25,8 @@ struct App {
 	status: StatusBar,
 	settings: RefCell<Settings>,
 	types: RefCell<Vec<String>>,
+	/// Empty until the instance names them.
+	engines: RefCell<Vec<Engine>>,
 	hits: RefCell<Vec<Hit>>,
 	/// The search the list shows.
 	shown: RefCell<Option<Request>>,
@@ -77,6 +79,8 @@ impl App {
 			query,
 			kind: self.types.borrow()[kind].clone(),
 			page: 1,
+			engines: self.engines.borrow().clone(),
+			choices: self.settings.borrow().choices(),
 		});
 	}
 
@@ -157,14 +161,10 @@ impl App {
 			return;
 		};
 		let clipboard = Clipboard::get();
-		let copied = clipboard.open() && {
-			let set = clipboard.set_text(&url);
+		// It opens the clipboard itself; wxGTK refuses to open it twice.
+		if clipboard.set_text(&url) {
 			// Hands the text over, so it outlives this window.
 			clipboard.flush();
-			clipboard.close();
-			set
-		};
-		if copied {
 			self.say("URL copied");
 		} else {
 			self.tell("The URL was not copied.");
@@ -231,17 +231,43 @@ impl App {
 		*self.types.borrow_mut() = types;
 	}
 
-	/// Asks for the address of an instance and switches to it once it answers.
-	fn choose_instance(&self) {
-		let dialog = Dialog::builder(&self.frame, "SearXNG instance").build();
-		let label = StaticText::builder(&dialog)
+	fn set_config(&self, config: Config) {
+		self.set_types(config.types);
+		*self.engines.borrow_mut() = config.engines;
+	}
+
+	/// The Settings window: the engines of this instance, and the address of another.
+	fn change_settings(&self) {
+		let engines = self.engines.borrow().clone();
+		let choices = self.settings.borrow().choices();
+		let current = self.settings.borrow().instance.clone();
+		let dialog = Dialog::builder(&self.frame, "Settings").build();
+		let address_label = StaticText::builder(&dialog)
 			.with_label("&Address of the SearXNG instance")
 			.build();
 		let address = ComboBox::builder(&dialog).build();
 		for instance in &self.settings.borrow().instances {
 			address.append(instance);
 		}
-		address.set_value(&self.settings.borrow().instance);
+		address.set_value(&current);
+		let list_label = StaticText::builder(&dialog)
+			.with_label("&Engines, Space turns one on or off")
+			.build();
+		let list = CheckListBox::builder(&dialog)
+			.with_size(Size::new(500, 300))
+			.build();
+		gtk::name_list(&list, c"Engines");
+		for (row, engine) in (0..).zip(&engines) {
+			list.append(&format!(
+				"{}: {}",
+				engine.name,
+				engine.categories.join(", ")
+			));
+			list.check(row, *choices.get(&engine.name).unwrap_or(&engine.enabled));
+		}
+		if !engines.is_empty() {
+			gtk::go_to_row(&list, 0);
+		}
 		let ok = Button::builder(&dialog)
 			.with_id(ID_OK)
 			.with_label("OK")
@@ -255,23 +281,52 @@ impl App {
 		buttons.add(&ok, 0, SizerFlag::All, 5);
 		buttons.add(&cancel, 0, SizerFlag::All, 5);
 		let sizer = BoxSizer::builder(Orientation::Vertical).build();
-		sizer.add(&label, 0, SizerFlag::All, 5);
+		sizer.add(&address_label, 0, SizerFlag::All, 5);
 		sizer.add(&address, 0, SizerFlag::Expand | SizerFlag::All, 5);
+		sizer.add(&list_label, 0, SizerFlag::All, 5);
+		sizer.add(&list, 1, SizerFlag::Expand | SizerFlag::All, 5);
 		sizer.add_sizer(&buttons, 0, SizerFlag::All, 5);
 		dialog.set_sizer_and_fit(sizer, true);
 		address.set_focus();
-		let typed = (dialog.show_modal() == ID_OK).then(|| address.get_value());
+		let accepted = dialog.show_modal() == ID_OK;
+		let typed = address.get_value();
+		let changed: Choices = (0..)
+			.zip(&engines)
+			.map(|(row, engine)| (engine, list.is_checked(row)))
+			.filter(|(engine, on)| *on != engine.enabled)
+			.map(|(engine, on)| (engine.name.clone(), on))
+			.collect();
 		dialog.destroy();
-		let Some(typed) = typed else { return };
-		let Some(instance) = searx::clean_instance(&typed) else {
-			return self.tell("That is not a web address. The instance was not changed.");
-		};
+		if !accepted {
+			return;
+		}
+		// Without a list of engines there was nothing to choose, so the old choices stay.
+		if !engines.is_empty() && changed != choices {
+			let saved = {
+				let mut settings = self.settings.borrow_mut();
+				settings.engines.insert(current.clone(), changed);
+				settings.save()
+			};
+			match saved {
+				Ok(()) => self.say("Settings saved"),
+				Err(error) => self.tell(&format!("The settings were not saved: {error}.")),
+			}
+		}
+		match searx::clean_instance(&typed) {
+			None => self.tell("That is not a web address. The instance was not changed."),
+			Some(instance) if instance != current => self.switch_to(instance),
+			Some(_) => {}
+		}
+	}
+
+	/// Changes the instance once the new one answers.
+	fn switch_to(&self, instance: String) {
 		self.say("Checking the instance");
 		background(
-			move || (searx::types(&instance), instance),
-			|app, (types, instance)| match types {
-				Ok(types) => {
-					app.set_types(types);
+			move || (searx::config(&instance), instance),
+			|app, (config, instance)| match config {
+				Ok(config) => {
+					app.set_config(config);
 					let saved = app.settings.borrow_mut().use_instance(instance.clone());
 					app.tell(&match saved {
 						Ok(()) => format!("Now searching with {instance}"),
@@ -292,7 +347,7 @@ fn build() -> Rc<App> {
 		.with_size(Size::new(900, 600))
 		.build();
 	let file = Menu::builder()
-		.append_item(ID_INSTANCE, "SearXNG &instance...\tCtrl+I", "")
+		.append_item(ID_SETTINGS, "&Settings...\tCtrl+,", "")
 		.append_item(ID_EXIT, "&Quit\tCtrl+Q", "")
 		.build();
 	frame.set_menu_bar(MenuBar::builder().append(file, "&File").build());
@@ -335,6 +390,7 @@ fn build() -> Rc<App> {
 		status,
 		settings: RefCell::new(Settings::load()),
 		types: RefCell::default(),
+		engines: RefCell::default(),
 		hits: RefCell::default(),
 		shown: RefCell::default(),
 		latest: Cell::new(0),
@@ -353,7 +409,7 @@ fn build() -> Rc<App> {
 	list.bind_internal(EventType::CONTEXT_MENU, move |_| a.result_menu());
 	let a = app.clone();
 	frame.on_menu(move |event| match event.get_id() {
-		ID_INSTANCE => a.choose_instance(),
+		ID_SETTINGS => a.change_settings(),
 		ID_EXIT => a.frame.close(false),
 		_ => event.skip(true),
 	});
@@ -368,11 +424,11 @@ fn main() {
 		app.query.set_focus();
 		let instance = app.settings.borrow().instance.clone();
 		background(
-			move || searx::types(&instance),
+			move || searx::config(&instance),
 			// Without an answer the usual types stay; a search will say what is wrong.
-			|app, types| {
-				if let Ok(types) = types {
-					app.set_types(types);
+			|app, config| {
+				if let Ok(config) = config {
+					app.set_config(config);
 				}
 			},
 		);

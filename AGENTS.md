@@ -9,5 +9,7 @@ SearXNG client for SerrebiOS. Rust, wxDragon, Linux only. Screen reader first.
 - wxListCtrl is drawn by wx on GTK, unreadable for Orca and Linda. Keep wxListBox.
 - wx ties a label to the list's scrolled window, not the list: `gtk::name_list`.
 - `ListBox::set_selection` leaves the keyboard cursor behind: use `gtk::go_to_row`.
+- `Clipboard::set_text` opens the clipboard itself. Opening it first makes the copy fail on GTK.
+- Engine choices go out as SearXNG's `engines=` list. `disabled_engines` ignores subcategories such as `web`.
 - Only http and https results are kept: the address goes to the system's handler.
 - DNF package `serrebi-web-search` (Fedora already has a `/usr/bin/search`) is built in SerrebiOS-Repo-DNF from the release tar.gz.

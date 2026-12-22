@@ -16,7 +16,7 @@ On another Linux with GTK 3, download `serrebi-search-linux-x86_64.tar.gz` from 
 
 ## Use it
 
-Type what you're looking for and press **Enter**. When the results are in, you land on the first one. Each result reads its name, then its description, then its URL.
+Type what you're looking for and press **Enter**. When the results are in, you land on the first one. Each result reads its name, then its description, then its URL, then the search engines that found it.
 
 - **Enter** opens the result in your default browser.
 - **Shift+F10** or the **Applications key** opens the context menu: Open, Copy URL, and Open in browser, which lists every browser you have.
@@ -24,12 +24,18 @@ Type what you're looking for and press **Enter**. When the results are in, you l
 - **Alt+T** goes to the search type: General, Images, Videos, News, Map, Music, IT, Science, Files, Social media, and any others the instance has. Pick one, then press **Alt+E** to search again.
 - **Alt+R** goes to the results.
 - **Alt+M** loads more results and takes you to the first new one.
-- **Ctrl+I** changes the SearXNG instance.
+- **Ctrl+Comma** opens Settings, for the search engines and the SearXNG instance.
 - **Ctrl+Q** quits.
+
+## Choose the engines
+
+Press **Ctrl+Comma**, then **Alt+E** for the list of engines. Each one says which search types it's for. **Space** turns it on or off. Tab to **OK** and press **Enter** to save. Your choices are kept separately for each instance.
+
+On search.serrebiradio.com, Google's results come first, then Brave's, then DuckDuckGo's, then the rest.
 
 ## Use your own instance
 
-Press **Ctrl+I**, type the address and press **Enter**. The app checks that it answers before it switches, and remembers every instance you've used.
+Press **Ctrl+Comma**, type the address and press **Enter**. The app checks that it answers before it switches, and remembers every instance you've used.
 
 The instance has to allow the JSON format. Many public ones have it off, and the app tells you when that's the case. On your own instance, add `json` to `search: formats:` in `settings.yml`.
 

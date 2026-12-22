@@ -34,11 +34,14 @@ class Searx(BaseHTTPRequestHandler):
         if url.path == "/closed/search":
             return self.send_error(403)
         if url.path.endswith("/config"):
-            body = {"categories": ["books", "images", "general"]}
+            body = {"categories": ["books", "images", "general"], "engines": [
+                {"name": name, "categories": ["general"], "enabled": name != "gamma"}
+                for name in ("gamma", "beta", "alpha")]}
         else:
             page = int(query["pageno"])
             body = {"results": [{"title": f"{query['q']} {page}{n}", "content": f"About {n}",
-                                 "url": f"https://example.com/{page}{n}"} for n in "ab"]}
+                                 "url": f"https://example.com/{page}{n}",
+                                 "engines": ["alpha", "beta"]} for n in "ab"]}
         data = json.dumps(body).encode()
         self.send_response(200)
         self.end_headers()
@@ -83,6 +86,8 @@ def wait(what, probe, seconds=15):
             pass  # the node went away while it was read
         time.sleep(0.2)
     focus = focused()
+    for n in list(nodes())[-40:]:
+        print(n.get_role_name(), repr(n.get_name()), n.get_state_set().contains(Atspi.StateType.CHECKED))
     sys.exit(f"FAILED: {what}. Focus: {focus and (focus.get_role_name(), spoken(focus))}. Asked: {asked[-3:]}")
 
 
@@ -136,6 +141,15 @@ def enter_text(text):
     key("Return")
 
 
+def on():
+    """Each engine in Settings, and whether its box is checked."""
+    cells = [n for n in nodes() if n.get_role_name() == "table cell"
+             and n.get_parent() and n.get_parent().get_name() == "Engines"]
+    names = [n.get_name().split(":")[0] for n in cells if ": " in (n.get_name() or "")]
+    boxes = [n.get_state_set().contains(Atspi.StateType.CHECKED) for n in cells if ": " not in (n.get_name() or "")]
+    return dict(zip(names, boxes))
+
+
 def last_search():
     return next((a for a in reversed(asked) if a[0].endswith("/search")), None)
 
@@ -147,7 +161,7 @@ try:
     wait("the types were asked for", lambda: ("/config", {}) in asked)
     focus_says("Search for")
     enter_text("cats")
-    focus_says("cats 1a. About a. https://example.com/1a")
+    focus_says("cats 1a. About a. https://example.com/1a. From alpha, beta")
     assert last_search()[1] == {"q": "cats", "categories": "general", "pageno": "1", "format": "json"}, last_search()
 
     key("Return")
@@ -182,21 +196,39 @@ try:
     wait("the type changes", lambda: last_search()[1]["categories"] == "images")
     focus_says("cats 1a")
 
-    key("ctrl+i")
+    key("ctrl+comma")
     focus_says("Address of the SearXNG instance")
+    key("alt+e")
+    focus_says("alpha: general")
+    wait("the boxes show the instance's choice", lambda: on() == {"alpha": True, "beta": True, "gamma": False})
+    key("space", "Down", "Down")
+    focus_says("gamma: general")
+    key("space")
+    wait("Space turns engines on and off", lambda: on() == {"alpha": False, "beta": True, "gamma": True})
+    key("alt+a", "Return")
+    wait("engine choices are saved", lambda: json.loads(settings.read_text()).get("engines")
+         == {base: {"alpha": False, "gamma": True}})
+    key("alt+t", "Up", "alt+s")
+    enter_text("fish")
+    wait("only the chosen engines are asked", lambda: last_search()[1] == {
+        "q": "fish", "engines": "beta,gamma", "pageno": "1", "format": "json"})
+    focus_says("fish 1a")
+
+    key("ctrl+comma")
     enter_text(f"{base}/other/")
     shown(f"Now searching with {base}/other")
     key("Return")
-    assert json.loads(settings.read_text()) == {"instance": f"{base}/other", "instances": [base, f"{base}/other"]}
+    saved = json.loads(settings.read_text())
+    assert (saved["instance"], saved["instances"]) == (f"{base}/other", [base, f"{base}/other"]), saved
     key("alt+s")
     enter_text("dogs")
     wait("the new instance is used", lambda: last_search()[0] == "/other/search")
     focus_says("dogs 1a")
 
-    key("ctrl+i")
+    key("ctrl+comma")
     enter_text("two words")
     shown("That is not a web address")
-    key("Return", "ctrl+i")
+    key("Return", "ctrl+comma")
     enter_text(f"{base}/closed")
     shown(f"Now searching with {base}/closed")
     key("Return", "alt+s")
