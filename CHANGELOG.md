@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Results whose address names no website, such as `http:///go/v1/...`, are no longer listed. They could not be opened.
+
 ## 0.1.0
 
 - First release. Search the web through [search.serrebiradio.com](https://search.serrebiradio.com) or your own SearXNG instance.

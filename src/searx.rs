@@ -91,7 +91,11 @@ fn parse_hits(body: &str) -> Option<Vec<Hit>> {
 	let hits = body["results"].as_array()?.iter().filter_map(|result| {
 		let url = tidy(&result["url"]);
 		// The address goes to whatever program is registered for it: web pages only.
-		if !url.starts_with("https://") && !url.starts_with("http://") {
+		let rest = url
+			.strip_prefix("https://")
+			.or_else(|| url.strip_prefix("http://"))?;
+		// SearXNG turns a link relative to the engine's own site into http:///path, which leads nowhere.
+		if rest.is_empty() || rest.starts_with('/') {
 			return None;
 		}
 		Some(Hit {
@@ -301,6 +305,7 @@ mod tests {
 					"engines": ["google", "brave"]},
 				{"title": "No text", "content": null, "url": "http://example.com"},
 				{"title": "Not a web page", "url": "file:///etc/passwd"},
+				{"title": "No site", "url": "http:///go/v1/AVPNYzcg"},
 				{"title": "No address", "url": null}
 			]}"#,
 		)
