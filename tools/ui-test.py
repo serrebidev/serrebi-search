@@ -190,9 +190,12 @@ try:
     key("Up")
     focus_says("cats 1b")
 
-    key("alt+t")
-    focus_says("Type")
-    key("Down", "alt+e")
+    # GTK gives the focus to a button inside the combo box that is not in the tree, so check the label and the keys.
+    combo = next(n for n in nodes() if n.get_role_name() == "combo box")
+    labels = [r.get_target(0).get_name() for r in combo.get_relation_set()
+              if r.get_relation_type() == Atspi.RelationType.LABELLED_BY]
+    assert labels == ["Type"], labels
+    key("alt+t", "Down", "alt+e")
     wait("the type changes", lambda: last_search()[1]["categories"] == "images")
     focus_says("cats 1a")
 
